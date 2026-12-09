@@ -309,6 +309,7 @@ public class TranRecordService {
             dto.setSymbol(code);
             dto.setCurrentPrice(quote.price() == null ? 0.0 : quote.price());
             dto.setPreviousClose(quote.previousClose());
+            dto.setLive(quote.live());
             dto.setUpdatedAt(now);
             result.add(dto);
         });

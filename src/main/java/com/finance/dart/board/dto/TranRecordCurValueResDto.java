@@ -20,5 +20,6 @@ public class TranRecordCurValueResDto {
     private Double currentPrice;    // 현재가
     private Double previousClose;   // 전일 종가 (FMP quote 기준)
     private String updatedAt;       // 갱신시간(yyyy-MM-dd HH:mm:ss)
+    private Boolean live;           // 국내: true 실시간 시세, false KIS 실패로 저장 종가 대체 / 미국: null
 
 }
