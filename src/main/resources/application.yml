@@ -98,6 +98,7 @@ app:
   local: true
   kis:
     base-url: ${KIS_BASE_URL:https://openapi.koreainvestment.com:9443}   # 한국투자증권 실전 (키·토큰은 KisClient/KisTokenProvider)
+    ws-url: ${KIS_WS_URL:ws://ops.koreainvestment.com:21000}             # 실시간 시세 웹소켓 (앱키당 연결 1개 — 로컬은 연결 안 함, KrRealtimeQuoteService)
 
 monitoring:
   log:
@@ -110,4 +111,11 @@ monitoring:
     url: ${TRADER_URL:${COINTRADER_URL:http://localhost:18082}}   # 자동매매 trader-service (COINTRADER_URL은 구 이름 호환)
   web:
     url: ${WEB_URL:http://localhost:80}
+  credentials:
+    # 백엔드가 직접 확인할 수 없는 토큰의 만료일 → 실시간 대시보드 "토큰 만료" (30일 전 주의, 7일 전 중단)
+    # 토큰을 새로 발급하면 여기 만료일도 함께 수정 (GitLab 백업 토큰은 백업 작업이 매일 자동 확인 — 여기 적지 않음)
+    manual:
+      - key: GITHUB_GOS_PAT
+        label: GitHub 배포 토큰 (ArgoCD·Actions 5곳)
+        expires-at: "2027-10-09"
 

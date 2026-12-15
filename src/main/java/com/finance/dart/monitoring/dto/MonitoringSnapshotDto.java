@@ -21,5 +21,7 @@ public class MonitoringSnapshotDto {
     private int todayTradeCount;
     private int requestRate;
     private List<ServiceStatusDto> externalApis;
+    private List<BatchJobStatusDto> batchJobs;       // 정기 작업 상태 (1분 갱신)
+    private List<CredentialStatusDto> credentials;   // 인증 토큰 만료 (1분 갱신)
     private long timestamp;
 }

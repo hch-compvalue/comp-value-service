@@ -6,6 +6,7 @@ import com.finance.dart.monitoring.tracker.DownstreamTrafficTracker;
 import com.finance.dart.monitoring.tracker.RequestTrafficTracker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -31,6 +32,8 @@ public class MonitoringAggregatorService {
     private final TradeEventDetectorService tradeEventDetectorService;
     private final PrometheusQueryService prometheusQueryService;
     private final ExternalApiHealthService externalApiHealthService;
+    private final BatchJobHealthService batchJobHealthService;
+    private final CredentialHealthService credentialHealthService;
     private final MonitoringEventBuffer eventBuffer;
     private final RequestTrafficTracker requestTrafficTracker;
     private final DownstreamTrafficTracker downstreamTrafficTracker;
@@ -71,6 +74,8 @@ public class MonitoringAggregatorService {
                     .sellProcess(sellProcess)
                     .resources(cachedResources)
                     .externalApis(externalApiHealthService.getCachedStatus())
+                    .batchJobs(batchJobHealthService.getCachedStatus())
+                    .credentials(credentialHealthService.getCachedStatus())
                     .holdingsCount(0)
                     .todayTradeCount(todayTradeCount)
                     .timestamp(System.currentTimeMillis())
@@ -93,6 +98,24 @@ public class MonitoringAggregatorService {
             externalApiHealthService.refreshAll();
         } catch (Exception e) {
             log.debug("외부 API 헬스체크 실패: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 1분 주기: 정기 작업 상태·토큰 만료 (DB 조회 — 배치·만료는 분 단위로 충분)
+     * 하나가 실패해도 다른 하나는 갱신되도록 각각 처리
+     */
+    @Scheduled(fixedDelay = 60000, initialDelay = 5000)
+    public void refreshScheduledHealth() {
+        try {
+            batchJobHealthService.refresh();
+        } catch (DataAccessException e) {
+            log.warn("정기 작업 상태 갱신 실패: {}", e.getMessage());
+        }
+        try {
+            credentialHealthService.refresh();
+        } catch (DataAccessException e) {
+            log.warn("토큰 만료 상태 갱신 실패: {}", e.getMessage());
         }
     }
 

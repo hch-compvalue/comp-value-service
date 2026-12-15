@@ -90,6 +90,22 @@ public class ScheduleRunHistoryService {
     }
 
     /**
+     * job_key 기준 마지막 실행 (외부 작업 포함)
+     */
+    @Transactional(readOnly = true)
+    public Optional<ScheduleRunHistoryEntity> getLastByJobKey(String jobKey) {
+        return scheduleRunHistoryRepository.findFirstByJobKeyOrderByStartedAtDesc(jobKey);
+    }
+
+    /**
+     * job_key 기준 마지막 성공 실행
+     */
+    @Transactional(readOnly = true)
+    public Optional<ScheduleRunHistoryEntity> getLastSuccessByJobKey(String jobKey) {
+        return scheduleRunHistoryRepository.findFirstByJobKeyAndStatusOrderByStartedAtDesc(jobKey, ScheduleRunStatus.SUCCESS.name());
+    }
+
+    /**
      * 작업별 마지막 실행
      */
     @Transactional(readOnly = true)

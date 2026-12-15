@@ -20,6 +20,11 @@ public interface ScheduleRunHistoryRepository extends JpaRepository<ScheduleRunH
     Optional<ScheduleRunHistoryEntity> findFirstByJobKeyOrderByStartedAtDesc(String jobKey);
 
     /**
+     * 작업별 특정 상태의 마지막 실행 1건 (실시간 대시보드: 마지막 성공 시각)
+     */
+    Optional<ScheduleRunHistoryEntity> findFirstByJobKeyAndStatusOrderByStartedAtDesc(String jobKey, String status);
+
+    /**
      * 특정 상태의 이력 전체 (기동 시 중단된 RUNNING 정리용)
      */
     List<ScheduleRunHistoryEntity> findByStatus(String status);

@@ -6,6 +6,7 @@ import lombok.Getter;
 /**
  * KIS 국내주식 조회 API 목록 (2026-10-27 Phase 1 실측으로 응답 확인한 것만)
  * - 주문 TR은 등록하지 않는다 (주문은 trader 전용)
+ * - 실시간 시세(웹소켓 H0STCNT0 체결 / H0STASP0 호가)는 REST가 아니라 realtime/KrRealtimeQuoteService 에서 관리
  * - 응답 함정: 값 없음 = "99.99", 분기 값은 연초부터 누적, 연간 첫 행은 미완성 연도, 단위 억원 (docs/ROADMAP_domestic.md 0단계)
  */
 @Getter
@@ -16,6 +17,7 @@ public enum KisApi {
     PRICE("/uapi/domestic-stock/v1/quotations/inquire-price", "FHKST01010100", "주식현재가 시세 (PER·PBR·EPS·BPS·시총·상장주식수·업종)"),
     STOCK_INFO("/uapi/domestic-stock/v1/quotations/search-stock-info", "CTPF1002R", "주식기본조회 (지수업종·표준산업분류·결산월)"),
     DAILY_CHART("/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice", "FHKST03010100", "국내주식 기간별시세 (1회 최대 100행)"),
+    ASKING_PRICE("/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn", "FHKST01010200", "주식현재가 호가/예상체결 (output1: 매도·매수 10호가·잔량, 실시간 시세 첫 화면)"),
     INDEX_DAILY_CHART("/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice", "FHKUP03500100", "업종 기간별시세 (1회 최대 50행)"),
 
     /** 재무 (FID_DIV_CLS_CODE 0: 연간, 1: 분기) **/
