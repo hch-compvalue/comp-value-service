@@ -20,13 +20,16 @@ spring:
       max-request-size: 60MB
   application:
     name: FinReport
+  config:
+    # 로컬 실행용 비밀번호 파일(git 제외, .gitignore application-*.yml). 없으면 무시 — 운영은 환경변수 사용
+    import: optional:file:./application-local.yml
   profiles:
     active: test # CI 빌드 테스트 시 컨피그서버에서 테스트컨테이너 설정도 읽을 수 있게하기 위해 추가
   datasource:
     driver-class-name: org.postgresql.Driver
     url: jdbc:postgresql://localhost:5433/COMP_VALUE  # 로컬 5433, 운영 5432(k8s에서 설정)
     username: compvalue
-    password: compvalue
+    password: ${SPRING_DATASOURCE_PASSWORD:}  # 환경변수로만 (k8s db-secret). 로컬은 application-local.yml
   jpa:
     hibernate:
       jdbc:
@@ -50,7 +53,7 @@ spring:
   data:
     redis:
       host: ${SPRING_REDIS_HOST:127.0.0.1}
-      password: ${SPRING_REDIS_PASSWORD:1234}
+      password: ${SPRING_REDIS_PASSWORD:}  # 환경변수로만 (k8s db-secret). 로컬은 application-local.yml
       port: ${SPRING_REDIS_PORT:6380}  # 로컬에선 6380, 운영에선 6379(k8s에서 설정)
       timeout: 2s
       database: ${SPRING_REDIS_DATABASE:9} # 디폴트 0인데 개발 환경에선 9로 분리(k8s 올릴때 환경변수는 0으로 설정)
