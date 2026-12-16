@@ -12,6 +12,8 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
@@ -47,6 +49,8 @@ import java.util.regex.Pattern;
  *   <li>동시에 볼 수 있는 종목 최대 5개 (세션당 등록 한도 41, 종목당 체결+호가 2개 사용)</li>
  *   <li>체결은 받는 즉시 전송, 호가는 종목별 최신 1건만 250ms 마다 전송 (초당 최대 4회 — 브라우저 과부하 방지)</li>
  *   <li>로컬(app.local=true)은 연결하지 않음 — 로컬이 연결하면 운영 연결이 끊김. snapshot + status disabled 만 보냄</li>
+ *   <li>종료 신호를 받는 즉시 스트림·KIS 연결을 닫음 — 기다리면 배포 때 이전 서버가 앱키를 최대 30초 붙잡아 새 서버가 거절당함(12-16)</li>
+ *   <li>앱키 사용 중(OPSP8996) 거절은 이전 연결이 곧 풀린다는 뜻 → 3초 간격으로 최대 60초 재시도, 화면엔 '연결 중'</li>
  * </ul>
  * 스레드: 연결 상태(connection·subscribed·재연결)는 scheduler(단일 스레드)에서만 바꾼다. 수신·전송은 웹소켓 스레드, 주기 작업은 ticker.
  */
@@ -75,6 +79,8 @@ public class KrRealtimeQuoteService {
     private static final long IDLE_CLOSE_SEC = 60;
     private static final long RECONNECT_BASE_MS = 1_000;
     private static final long RECONNECT_MAX_MS = 60_000;
+    private static final long IN_USE_RETRY_MS = 3_000;         // 앱키 사용 중 — KIS 는 이전 연결이 닫히면 즉시 풀어 줌(12-16 실측 0.1초)
+    private static final Duration IN_USE_RETRY_WINDOW = Duration.ofSeconds(60);   // 넘기면 일반 백오프·오류로
     private static final int RECONNECT_MAX_SHIFT = 6;           // 1초 × 2^6 = 64초 → 60초 상한
     private static final Duration APPROVAL_KEY_TTL = Duration.ofHours(12);   // KIS 유효 24시간, 여유 있게 갱신
     private static final int SNAPSHOT_THREADS = 2;
@@ -116,6 +122,9 @@ public class KrRealtimeQuoteService {
     private Instant approvalKeyIssuedAt;
     private ScheduledFuture<?> reconnectFuture;
     private ScheduledFuture<?> idleCloseFuture;
+    private Instant inUseSince;                                  // 앱키 사용 중 거절이 처음 난 시각 (연속 구간)
+    /** 종료 시작 — 이후 새 화면은 받지 않음 (요청 스레드에서 읽음) */
+    private volatile boolean shuttingDown;
     private Boolean lastSessionOpen;                             // ticker 전용
 
     @Autowired
@@ -151,6 +160,10 @@ public class KrRealtimeQuoteService {
         String code = normalizeCode(rawCode);
         if (code == null) {
             sendStatus(sink, new Status(STATE_ERROR, "종목코드 형식이 올바르지 않습니다 (6자리 숫자·영문 대문자)"));
+            sink.complete();
+            return;
+        }
+        if (shuttingDown) {                                     // 종료 중 서버 — 닫으면 브라우저가 새 서버로 다시 연결
             sink.complete();
             return;
         }
@@ -288,6 +301,26 @@ public class KrRealtimeQuoteService {
         scheduleReconnect();
     }
 
+    /** 앱키 사용 중 — 이전 연결(배포 중 이전 서버 등)이 풀릴 때까지 짧게 재시도, 오래가면 일반 끊김으로 */
+    private void appKeyInUse(Connection conn) {
+        Instant now = clock.instant();
+        if (inUseSince == null) inUseSince = now;
+        if (now.isAfter(inUseSince.plus(IN_USE_RETRY_WINDOW))) {
+            connectionLost(conn, "같은 앱키의 실시간 연결이 이미 사용 중");
+            return;
+        }
+        resetConnection();
+        conn.closeQuietly();
+        if (viewers.isEmpty()) return;
+        log.info("[국내 실시간] 앱키 사용 중 → {}초 뒤 재시도 (이전 연결 정리 대기)", IN_USE_RETRY_MS / 1000);
+        broadcastAll(new Status(STATE_CONNECTING, "이전 연결 정리 중 — 곧 연결됩니다"));
+        cancelReconnect();
+        reconnectFuture = scheduler.schedule(() -> {
+            reconnectFuture = null;
+            reconcile();
+        }, IN_USE_RETRY_MS, TimeUnit.MILLISECONDS);
+    }
+
     private void resetConnection() {
         connection = null;
         subscribed.clear();
@@ -327,6 +360,7 @@ public class KrRealtimeQuoteService {
         Connection conn = connection;
         resetConnection();
         failures = 0;
+        inUseSince = null;
         conn.closeQuietly();
         log.info("[국내 실시간] 보는 화면 없음 {}초 → KIS 웹소켓 종료", IDLE_CLOSE_SEC);
     }
@@ -400,7 +434,7 @@ public class KrRealtimeQuoteService {
             approvalKey = null;
             connectionLost(conn, "접속키 거부 (" + frame.msg1() + ")");
         } else if (KrRealtimeParser.MSG_APPKEY_IN_USE.equals(msgCd)) {
-            connectionLost(conn, "같은 앱키의 실시간 연결이 이미 사용 중");
+            appKeyInUse(conn);
         } else if (frame.trKey() != null) {
             broadcast(frame.trKey(), EVENT_STATUS, new Status(STATE_ERROR, "실시간 구독 실패 (" + frame.msg1() + ")"));
         }
@@ -409,6 +443,7 @@ public class KrRealtimeQuoteService {
     private void onSubscribed(ControlFrame frame) {
         if (!KrRealtimeParser.TR_TRADE.equals(frame.trId()) || frame.trKey() == null) return;
         failures = 0;
+        inUseSince = null;
         confirmed.add(frame.trKey());
         broadcast(frame.trKey(), EVENT_STATUS, sessionStatus());
     }
@@ -533,6 +568,32 @@ public class KrRealtimeQuoteService {
     // =====================================================================
     // 종료
     // =====================================================================
+
+    /**
+     * 종료 시작 즉시 정리 — ContextClosedEvent 는 웹 서버의 graceful shutdown(진행 중 요청 최대 30초 대기)보다 먼저 온다.
+     * SSE 는 스스로 끝나지 않는 요청이라 그대로 두면 30초 동안 KIS 연결도 붙잡혀 새 서버가 OPSP8996 으로 거절당함
+     */
+    @EventListener(ContextClosedEvent.class)
+    public void onContextClosed() {
+        shuttingDown = true;
+        List<KrRealtimeSink> sinks;
+        synchronized (viewersLock) {
+            sinks = allSinks();
+            viewers.clear();
+        }
+        passiveSinks.clear();
+        submit(() -> {
+            cancelReconnect();
+            cancelIdleClose();
+            Connection conn = connection;
+            resetConnection();
+            if (conn != null) {
+                conn.closeQuietly();
+                log.info("[국내 실시간] 서버 종료 시작 → KIS 웹소켓 즉시 종료");
+            }
+        });
+        sinks.forEach(KrRealtimeSink::complete);
+    }
 
     @PreDestroy
     public void shutdown() {
